@@ -3,7 +3,7 @@
  * @author DarkMo0n1
  * @version 3.2.0
  * @source https://github.com/DarkMo0n1/needy-girl-overdose-discord
- * @description Движок фонов для тем Needy Overdose. Тема сама указывает, какой фон нужен (переменная --yk-bg-pack), плагин подключает интерактивные обои, живые обои или видео из файлов NeedyOverdoseBG-<имя>.pack / .webm в папке плагинов.
+ * @description Движок фонов для тем Needy Overdose. Вариант выбирается в настройках плагина; плагин подключает интерактивные обои, живые обои или видео из файлов NeedyOverdoseBG-<имя>.pack в папке плагинов.
  */
 
 const PACK_VAR = "--yk-bg-pack";
