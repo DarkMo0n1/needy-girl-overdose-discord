@@ -1,13 +1,16 @@
 /**
  * @name NeedyOverdoseLive
  * @author DarkMo0n1
- * @version 2.2.0
+ * @version 3.2.0
  * @source https://github.com/DarkMo0n1/needy-girl-overdose-discord
- * @description Движок фонов для тем Needy Overdose. Тема сама указывает, какой фон нужен (переменная --yk-bg-pack), плагин подключает живые обои или видео из файлов NeedyOverdoseBG-<имя>.pack в папке плагинов.
+ * @description Движок фонов для тем Needy Overdose. Тема сама указывает, какой фон нужен (переменная --yk-bg-pack), плагин подключает интерактивные обои, живые обои или видео из файлов NeedyOverdoseBG-<имя>.pack / .webm в папке плагинов.
  */
 
 const PACK_VAR = "--yk-bg-pack";
 const TRAIL_VAR = "--yk-trail";
+const MODE_VAR = "--yk-mode";
+const SETTINGS_VAR = "--yk-settings";
+const MODES = { ame: "oscuro", kangel: "claro", auto: "auto" };
 
 const SKIP = '[role="dialog"],[aria-modal="true"],[class*="standardSidebarView"],[class*="menu_"],[class*="popout"],[class*="tooltip"],[class*="contextMenu"]';
 
@@ -15,6 +18,8 @@ const MINI_CSS = `
 #yk-bg-video{position:fixed;inset:0;width:100%;height:100%;z-index:-1;pointer-events:none}
 html.yk-video body,html.yk-video #app-mount{background:transparent !important}
 html [data-yk-clear]{background:transparent !important;backdrop-filter:none !important}
+#yk-bg-video canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
+#yk-bg-video [data-id="claro"]{position:absolute;inset:0;visibility:hidden}
 #yk-trail{position:fixed;inset:0;width:100%;height:100%;z-index:2147483000;pointer-events:none}`;
 
 const VERT = `attribute vec2 a;varying vec2 v;void main(){v=a*0.5+0.5;v.y=1.0-v.y;gl_Position=vec4(a,0.0,1.0);}`;
@@ -89,7 +94,7 @@ function b64blob(b64, type){
 
 module.exports = class NeedyOverdoseLive {
   constructor(){
-    this.cfg = { trail: true, trailLife: 0.3, trailSize: 1, fps: 30, parallax: true, scale: 1 };
+    this.cfg = { variant: "ame", overlay: null, chatDim: null, msgBg: null, bright: 1, hud: true, scan: true, trail: true, trailLife: 0.3, trailSize: 1, fps: 30, parallax: true, scale: 1 };
   }
 
   toast(t, type){ try { (BdApi.UI && BdApi.UI.showToast ? BdApi.UI.showToast : BdApi.showToast)(t, { type }); } catch (e) {} }
@@ -118,13 +123,14 @@ module.exports = class NeedyOverdoseLive {
         if (this.video.tagName === "VIDEO" && this.video.paused) { const pp = this.video.play(); if (pp && pp.catch) pp.catch(() => {}); }
       };
       this.sweep = () => { try { this.clearLayers(); } catch (e) {} };
-      this.timer = setInterval(() => { this.keep(); this.sweep(); this.syncPack(); }, 1200);
+      this.timer = setInterval(() => { this.keep(); this.sweep(); this.applyThemeSettings(); this.syncPack(); }, 1200);
       this.obs = new MutationObserver(this.keep);
       this.obs.observe(document.documentElement, { attributes: true, attributeFilter: ["class"] });
       this.obs.observe(document.body, { childList: true });
       document.addEventListener("visibilitychange", this.keep);
       window.addEventListener("focus", this.keep);
       window.addEventListener("click", this.sweep, true);
+      this.applyThemeSettings();
       this.raf = requestAnimationFrame(this.frame);
       let crashed = null;
       try { crashed = BdApi.Data.load("NeedyOverdoseLive", "boot"); } catch (e) {}
@@ -160,6 +166,10 @@ module.exports = class NeedyOverdoseLive {
   }
 
   wantedPack(){
+    if (this.settingsOn()) {
+      this.themeTrail = this.cfg.variant === "pastel";
+      return this.cfg.variant === "pastel" ? "pastel" : "ascii";
+    }
     let v = this.readVar(PACK_VAR);
     let tr = this.readVar(TRAIL_VAR);
     if (!v) {
@@ -177,14 +187,126 @@ module.exports = class NeedyOverdoseLive {
   async syncPack(){
     if (!this.alive || this.busy || this.safe) return;
     const want = this.wantedPack();
-    if (want === (this.pack || "")) return;
+    if (want === (this.pack || "")) {
+      if (this.mode === "app") this.applyApp();
+      return;
+    }
     this.lastErr = null;
     this.busy = true;
     try { this.setBoot(want); await this.setPack(want); this.setBoot(null); } catch (e) { this.lastErr = String(e && e.stack || e); this.toast("Needy Overdose: " + e.message, "error"); console.error("[NeedyOverdoseLive]", e); }
     this.busy = false;
   }
 
+  stopApp(){
+    const e = this.appEnv;
+    if (!e) return;
+    this.appEnv = null;
+    e.alive = false;
+    for (const [t, ty, fn, o] of e.handlers) { try { t.removeEventListener(ty, fn, o); } catch (x) {} }
+    for (const id of e.timers) clearInterval(id);
+    window.removeEventListener("resize", e.onResize);
+    try { for (const c of e.root.querySelectorAll("canvas")) { const g = c.getContext("webgl2"); const ext = g && g.getExtension("WEBGL_lose_context"); if (ext) ext.loseContext(); } } catch (x) {}
+    setTimeout(() => {
+      if (this.appEnv) return;
+      for (const k of ["ASSETS", "ASSETS_A", "ASSETS_K", "NSO", "KAN", "MODOS", "ESCUCHA", "MANUAL", "FIXED", "wallpaperPropertyListener"]) { try { delete window[k]; } catch (x) { window[k] = undefined; } }
+    }, 600);
+  }
+
+  settingsOn(){
+    return this.readVar(SETTINGS_VAR) === "on";
+  }
+
+  readMode(){
+    let m = this.readVar(MODE_VAR);
+    if (this.settingsOn()) m = this.cfg.variant === "pastel" ? "kangel" : this.cfg.variant;
+    return MODES[m] || "oscuro";
+  }
+
+  effectiveLook(){
+    const m = this.readMode();
+    if (m === "auto") { const h = new Date().getHours(); return h >= 7 && h < 19 ? "kangel" : "ame"; }
+    return m === "claro" ? "kangel" : "ame";
+  }
+
+  applyThemeSettings(){
+    const root = document.documentElement;
+    const id = "NeedyOverdoseLive-vars";
+    let st = document.getElementById(id);
+    if (!this.settingsOn()) {
+      if (st) st.remove();
+      for (const a of ["data-yk-mode", "data-yk-hud", "data-yk-scan"]) root.removeAttribute(a);
+      return;
+    }
+    const set = (a, v) => { if (root.getAttribute(a) !== v) root.setAttribute(a, v); };
+    set("data-yk-mode", this.effectiveLook());
+    set("data-yk-hud", this.cfg.hud === false ? "off" : "on");
+    set("data-yk-scan", this.cfg.scan === false ? "off" : "on");
+    const c = this.cfg, v = [];
+    if (c.overlay != null) v.push("--yk-overlay:" + c.overlay);
+    if (c.chatDim != null) v.push("--yk-chat-dim:" + c.chatDim);
+    if (c.msgBg != null) v.push("--yk-msg-bg:" + c.msgBg);
+    let css = v.length ? "html:root:root{" + v.join(";") + "}" : "";
+    if (c.bright != null && c.bright !== 1) css += "#yk-bg-video{filter:brightness(" + c.bright + ")}";
+    if (!st) { st = document.createElement("style"); st.id = id; document.head.appendChild(st); }
+    if (st.textContent !== css) st.textContent = css;
+  }
+
+  applyApp(first){
+    const e = this.appEnv;
+    if (!e || !e.alive) return;
+    const w = Math.max(2, Math.min(1920, Math.round(window.innerWidth * (this.cfg.scale || 1))));
+    const h = Math.max(2, Math.round(w * window.innerHeight / window.innerWidth));
+    if (!e.size || e.size[0] !== w || e.size[1] !== h) {
+      e.size = [w, h];
+      window.FIXED = [w, h];
+      for (const [t, ty, fn] of e.handlers) if (ty === "resize") { try { fn(); } catch (x) {} }
+    }
+    const L = window.wallpaperPropertyListener;
+    if (!L) return;
+    if (e.fps !== this.cfg.fps) { e.fps = this.cfg.fps; L.applyGeneralProperties({ fps: this.cfg.fps || 30 }); }
+    const mode = this.readMode();
+    if (e.mode !== mode) {
+      e.mode = mode;
+      L.applyUserProperties({ modo: { value: mode }, seguir: { value: true }, audio: { value: false } });
+      if (first && window.MODOS && mode !== "auto") window.MODOS.pon(mode === "claro");
+    }
+  }
+
+  async startApp(A, token){
+    const root = document.createElement("div");
+    root.id = "yk-bg-video";
+    root.innerHTML = '<canvas data-id="gl"></canvas><canvas data-id="ui"></canvas><div data-id="claro"><canvas data-id="glk"></canvas><canvas data-id="uik"></canvas></div>';
+    document.body.appendChild(root);
+    this.video = root;
+    document.documentElement.classList.add("yk-video");
+    const map = {};
+    for (const el of root.querySelectorAll("[data-id]")) map[el.getAttribute("data-id")] = el;
+    const env = { alive: true, handlers: [], timers: [], root, size: null, fps: null, mode: null };
+    env.onResize = () => this.applyApp();
+    window.addEventListener("resize", env.onResize);
+    this.appEnv = env;
+    const doc = new Proxy(document, {
+      get: (t, k) => {
+        if (k === "getElementById") return (id) => map[id] || t.getElementById(id);
+        if (k === "addEventListener") return (ty, fn, o) => { env.handlers.push([document, ty, fn, o]); t.addEventListener(ty, fn, o); };
+        const v = t[k];
+        return typeof v === "function" ? v.bind(t) : v;
+      },
+    });
+    const raf = (f) => (env.alive ? requestAnimationFrame(f) : 0);
+    const ael = (ty, fn, o) => { env.handlers.push([window, ty, fn, o]); window.addEventListener(ty, fn, o); };
+    const sint = (f, ms) => { const id = setInterval(f, ms); env.timers.push(id); return id; };
+    const run = (code) => new Function("document", "requestAnimationFrame", "addEventListener", "setInterval", code)(doc, raf, ael, sint);
+    window.FIXED = [1920, 1080];
+    run(A.assets);
+    run(A.main);
+    if (token !== this.token || !this.alive) { this.stopApp(); return; }
+    this.mode = "app";
+    this.applyApp(true);
+  }
+
   teardownBg(){
+    this.stopApp();
     this.mode = null;
     if (this.video) {
       try { this.video.removeEventListener("webglcontextlost", this.lostH); this.video.removeEventListener("webglcontextrestored", this.restH); } catch (e) {}
@@ -207,7 +329,9 @@ module.exports = class NeedyOverdoseLive {
     const packFile = path.join(dir, "NeedyOverdoseBG-" + name + ".pack");
     if (fs.existsSync(packFile)) {
       const A = JSON.parse(fs.readFileSync(packFile, "utf8"));
-      if (A.video) {
+      if (A.app) {
+        await this.startApp(A.app, token);
+      } else if (A.video) {
         const blob = b64blob(A.video, "video/webm");
         this.fileInfo = packFile + " blob=" + blob.size;
         this.url = URL.createObjectURL(blob);
@@ -420,7 +544,7 @@ module.exports = class NeedyOverdoseLive {
     const seen = new Set();
     for (const [fx, fy] of pts) {
       for (const e of document.elementsFromPoint(W * fx, H * fy)) {
-        if (seen.has(e) || e === this.video || e === this.tc) continue;
+        if (seen.has(e) || this.video && this.video.contains(e) || e === this.tc) continue;
         seen.add(e);
         if (e.hasAttribute("data-yk-clear")) continue;
         if (e.closest(SKIP)) continue;
@@ -444,7 +568,7 @@ module.exports = class NeedyOverdoseLive {
   report(){
     const v = this.video, cs = (e) => getComputedStyle(e);
     const L = [];
-    L.push("NeedyOverdoseLive 2.2.0 | пакет фона: " + (this.pack || "нет (в теме не задан --yk-bg-pack)") + " | режим: " + this.mode + " | фон: " + (v ? `${v.tagName} z=${cs(v).zIndex}` : "НЕТ") + (this.mode === "video" && v ? ` | video ready=${v.readyState} paused=${v.paused}` : ""));
+    L.push("NeedyOverdoseLive 3.2.0 | пакет фона: " + (this.pack || "нет (в теме не задан --yk-bg-pack)") + " | режим: " + this.mode + " | фон: " + (v ? `${v.tagName} z=${cs(v).zIndex}` : "НЕТ") + (this.mode === "app" ? ` | режим обоев: ${this.appEnv && this.appEnv.mode} | размер: ${this.appEnv && this.appEnv.size}` : "") + (this.mode === "video" && v ? ` | video ready=${v.readyState} paused=${v.paused}` : ""));
     L.push("папка плагинов: " + this.dirInfo());
     L.push("var --yk-bg-pack=" + this.readVar(PACK_VAR) + " | --yk-trail=" + this.readVar(TRAIL_VAR) + " | след темы: " + this.themeTrail + (this.lastErr ? " | ОШИБКА: " + this.lastErr.slice(0, 300) : "") + (this.fileInfo ? " | файл: " + this.fileInfo : ""));
     L.push("настройки: " + JSON.stringify(this.cfg));
@@ -462,16 +586,44 @@ module.exports = class NeedyOverdoseLive {
     wrap.style.cssText = "padding:8px;color:#eee;font:14px sans-serif";
     const row = (label, el) => { const d = document.createElement("div"); d.style.margin = "8px 0"; d.append(label + " ", el); wrap.append(d); };
     const cb = (key, label) => {
-      const i = document.createElement("input"); i.type = "checkbox"; i.checked = !!this.cfg[key];
-      i.onchange = () => { this.cfg[key] = i.checked; this.saveCfg(); };
+      const i = document.createElement("input"); i.type = "checkbox"; i.checked = this.cfg[key] !== false && !!this.cfg[key];
+      i.onchange = () => { this.cfg[key] = i.checked; this.saveCfg(); this.applyThemeSettings(); };
       row(label, i);
     };
+    const h = document.createElement("div");
+    h.textContent = "Тема Needy Overdose";
+    h.style.cssText = "font-weight:700;margin:12px 0 4px";
+    wrap.append(h);
+    const msel = document.createElement("select");
+    for (const [val, txt] of [["ame", "Ame-chan: тёмный, ASCII"], ["kangel", "KAngel: светлый, ASCII"], ["auto", "Авто: KAngel днём, Ame ночью"], ["pastel", "Pastel Live: живые обои"]]) {
+      const o = document.createElement("option"); o.value = val; o.textContent = txt; if (this.cfg.variant === val) o.selected = true; msel.append(o);
+    }
+    msel.onchange = () => { this.cfg.variant = msel.value; this.saveCfg(); this.applyThemeSettings(); this.syncPack(); };
+    row("Вариация:", msel);
+    const slider = (key, label, min, max, step, def) => {
+      const r = document.createElement("input"); r.type = "range"; r.min = min; r.max = max; r.step = step;
+      r.value = this.cfg[key] != null ? this.cfg[key] : def;
+      const out = document.createElement("span"); out.textContent = " " + r.value;
+      r.oninput = () => { this.cfg[key] = parseFloat(r.value); out.textContent = " " + r.value; this.saveCfg(); this.applyThemeSettings(); };
+      const d = document.createElement("span"); d.append(r, out);
+      row(label, d);
+    };
+    slider("overlay", "Плотность панелей", 0.2, 0.95, 0.01, 0.62);
+    slider("chatDim", "Затемнение чата", 0, 0.6, 0.01, 0.22);
+    slider("msgBg", "Подложка сообщений", 0, 0.7, 0.01, 0.3);
+    slider("bright", "Яркость фона", 0.4, 1.4, 0.05, 1);
+    cb("hud", "Рамки HUD по углам");
+    cb("scan", "Линии развёртки");
+    const rb = document.createElement("button");
+    rb.textContent = "Сбросить настройки темы"; rb.style.cssText = "margin:4px 0 12px;padding:6px 12px";
+    rb.onclick = () => { Object.assign(this.cfg, { variant: "ame", overlay: null, chatDim: null, msgBg: null, bright: 1, hud: true, scan: true }); this.saveCfg(); this.applyThemeSettings(); this.applyApp(); };
+    wrap.append(rb);
     cb("trail", "Радужный след курсора");
     cb("parallax", "Параллакс от мыши");
     const sel = (key, label, opts) => {
       const s = document.createElement("select");
       for (const [val, txt] of opts) { const o = document.createElement("option"); o.value = val; o.textContent = txt; if (String(this.cfg[key]) === String(val)) o.selected = true; s.append(o); }
-      s.onchange = () => { this.cfg[key] = parseFloat(s.value); this.saveCfg(); };
+      s.onchange = () => { this.cfg[key] = parseFloat(s.value); this.saveCfg(); this.applyApp(); };
       row(label, s);
     };
     sel("trailLife", "Длина следа", [[0.15, "Очень короткий"], [0.3, "Короткий"], [0.6, "Средний"], [1, "Длинный"]]);
@@ -500,6 +652,7 @@ module.exports = class NeedyOverdoseLive {
     if (this.sweep) { window.removeEventListener("click", this.sweep, true); this.sweep = null; }
     if (this.onMove) { window.removeEventListener("mousemove", this.onMove, true); this.onMove = null; }
     this.teardownBg();
+    { const st = document.getElementById("NeedyOverdoseLive-vars"); if (st) st.remove(); for (const a of ["data-yk-mode", "data-yk-hud", "data-yk-scan"]) document.documentElement.removeAttribute(a); }
     if (this.tc) { this.tc.remove(); this.tc = null; }
     document.documentElement.classList.remove("yk-video");
     try {
