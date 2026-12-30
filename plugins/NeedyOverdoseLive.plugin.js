@@ -1,7 +1,7 @@
 /**
  * @name NeedyOverdoseLive
  * @author DarkMo0n1
- * @version 4.0.0
+ * @version 4.1.0
  * @source https://github.com/DarkMo0n1/needy-girl-overdose-discord
  * @description Фоны и настройки для темы Needy Overdose. Сцена выбирается кнопкой на главной странице или в настройках плагина; плагин подключает интерактивные обои, живые обои или видео из файлов NeedyOverdoseBG-<имя>.pack в папке плагинов.
  */
@@ -15,6 +15,7 @@ const SCENES = [
   { id: "ame", title: "Ame ASCII", pack: "ascii", mode: "oscuro", look: "ame" },
   { id: "ame-old", title: "Ame ASCII (old)", pack: "ascii-old", mode: "oscuro", look: "ame" },
   { id: "kangel", title: "Kangel ASCII", pack: "ascii", mode: "claro", look: "kangel" },
+  { id: "kangel-old", title: "Kangel ASCII (old)", pack: "ascii-prev", mode: "claro", look: "kangel" },
   { id: "kangel-live", title: "Kangel", pack: "pastel", mode: "claro", look: "kangel" },
 ];
 const MODES = { ame: "oscuro", kangel: "claro" };
@@ -603,7 +604,7 @@ module.exports = class NeedyOverdoseLive {
   report(){
     const v = this.video, cs = (e) => getComputedStyle(e);
     const L = [];
-    L.push("NeedyOverdoseLive 4.0.0 | пакет фона: " + (this.pack || "нет (в теме не задан --yk-bg-pack)") + " | режим: " + this.mode + " | фон: " + (v ? `${v.tagName} z=${cs(v).zIndex}` : "НЕТ") + " | сцена: " + this.cfg.variant + " | фокус: " + this.focused + (this.mode === "app" ? ` | режим обоев: ${this.appEnv && this.appEnv.mode} | размер: ${this.appEnv && this.appEnv.size}` : "") + (this.mode === "video" && v ? ` | video ready=${v.readyState} paused=${v.paused}` : ""));
+    L.push("NeedyOverdoseLive 4.1.0 | пакет фона: " + (this.pack || "нет (в теме не задан --yk-bg-pack)") + " | режим: " + this.mode + " | фон: " + (v ? `${v.tagName} z=${cs(v).zIndex}` : "НЕТ") + " | сцена: " + this.cfg.variant + " | фокус: " + this.focused + (this.mode === "app" ? ` | режим обоев: ${this.appEnv && this.appEnv.mode} | размер: ${this.appEnv && this.appEnv.size}` : "") + (this.mode === "video" && v ? ` | video ready=${v.readyState} paused=${v.paused}` : ""));
     L.push("папка плагинов: " + this.dirInfo());
     L.push("var --yk-bg-pack=" + this.readVar(PACK_VAR) + " | --yk-trail=" + this.readVar(TRAIL_VAR) + " | след темы: " + this.themeTrail + (this.lastErr ? " | ОШИБКА: " + this.lastErr.slice(0, 300) : "") + (this.fileInfo ? " | файл: " + this.fileInfo : ""));
     L.push("настройки: " + JSON.stringify(this.cfg));
